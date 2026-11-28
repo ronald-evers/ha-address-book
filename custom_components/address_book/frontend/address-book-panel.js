@@ -49,6 +49,14 @@ const TEXT = {
     birthdayLine: (date, days, turns) =>
       `birthday on ${date}${days === 0 ? ", today" : `, in ${days} days`}${turns ? ` (turns ${turns})` : ""}`,
     deceased: "deceased",
+    bornOn: (date) => `born ${date}`,
+    diedOn: (date) => `died ${date}`,
+    diedIn: (year) => `died ${year}`,
+    aged: (n) => `aged ${n}`,
+    livedAt: "Lived at",
+    hasDied: "Has died",
+    died: "Died on",
+    diedHint: "The date may stay empty. With a day and month, a day of remembrance comes on the calendar every year; birthdays stop.",
     addTitle: "Add person",
     editTitle: (name) => `Change ${name}`,
     onlyGiven: "Only the given name is required. You can fill in the rest later.",
@@ -75,13 +83,14 @@ const TEXT = {
     existingHint: "Type a name or street",
     newAddress: "At a new address",
     updateAddress: "Correct this address (for everyone living there)",
+    alsoFor: "Also changes for:",
     none: "Unknown, or fill in later",
     street: "Street",
     number: "Number",
     addition: "Addition",
     postal: "Postal code",
     city: "City",
-    country: "Country (two letters)",
+    country: "Country",
     familyStep: "3. Family of someone?",
     skip: "(you may skip this)",
     is: (name) => `${name || "This person"} is`,
@@ -141,6 +150,14 @@ const TEXT = {
     birthdayLine: (date, days, turns) =>
       `jarig op ${date}${days === 0 ? ", vandaag" : `, over ${days} dagen`}${turns ? ` (wordt ${turns})` : ""}`,
     deceased: "overleden",
+    bornOn: (date) => `geboren ${date}`,
+    diedOn: (date) => `overleden ${date}`,
+    diedIn: (year) => `overleden ${year}`,
+    aged: (n) => `${n} jaar geworden`,
+    livedAt: "Woonde op",
+    hasDied: "Is overleden",
+    died: "Overleden op",
+    diedHint: "De datum mag leeg blijven. Met dag en maand komt er elk jaar een gedenkdag op de kalender; de verjaardag vervalt.",
     addTitle: "Persoon toevoegen",
     editTitle: (name) => `${name} wijzigen`,
     onlyGiven: "Alleen de voornaam is verplicht. De rest kun je later aanvullen.",
@@ -167,13 +184,14 @@ const TEXT = {
     existingHint: "Typ een naam of straat",
     newAddress: "Op een nieuw adres",
     updateAddress: "Dit adres verbeteren (voor iedereen die er woont)",
+    alsoFor: "Verandert ook voor:",
     none: "Weet ik niet, of later invullen",
     street: "Straat",
     number: "Huisnummer",
     addition: "Toevoeging",
     postal: "Postcode",
     city: "Plaats",
-    country: "Land (twee letters)",
+    country: "Land",
     familyStep: "3. Familie van iemand?",
     skip: "(mag je overslaan)",
     is: (name) => `${name || "Deze persoon"} is`,
@@ -231,11 +249,14 @@ textarea { padding: 12px 14px; min-height: 88px; resize: vertical; }
 .fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .fields > * { flex: 1 1 150px; min-width: 0; }
 .fields > .small { flex: 0 1 110px; }
-label.choice { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--divider-color, #c4c8ce); border-radius: 12px; cursor: pointer; }
-label.choice.on { border: 2px solid var(--primary-color, #03a9f4); padding: 13px; }
-label.choice input, label.check input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
-label.choice .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; font-size: 16px; }
-label.check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; }
+.fields > .wide { flex: 3 1 220px; }
+.choice { border: 1px solid var(--divider-color, #c4c8ce); border-radius: 12px; }
+.choice.on { border: 2px solid var(--primary-color, #03a9f4); margin: -1px; }
+.choice > label.pick { display: flex; align-items: flex-start; gap: 12px; padding: 14px; font-size: 16px; cursor: pointer; }
+.choice > .inner { display: flex; flex-direction: column; gap: 12px; padding: 0 14px 14px 46px; }
+label.pick > input, label.check > input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
+label.check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; cursor: pointer; }
+@media (max-width: 520px) { .choice > .inner { padding-left: 14px; } }
 .options { border: 1px solid var(--divider-color, #c4c8ce); border-radius: 10px; overflow: hidden; max-height: 264px; overflow-y: auto; }
 .options button { width: 100%; border: 0; border-radius: 0; border-bottom: 1px solid var(--divider-color, #eceef1); flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; height: auto; font-weight: 400; }
 .options button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
@@ -332,12 +353,24 @@ class AddressBookPanel extends HTMLElement {
     return { year: text.slice(0, 4), month: String(+text.slice(5, 7)), day: String(+text.slice(8, 10)) };
   }
 
+  _partialText(text) {
+    // In words: "17 May 1980", "17 May" or "1980".
+    const parts = this._partial(text);
+    if (!parts.month) return parts.year;
+    if (!parts.year) return this._dayMonth(+parts.month, +parts.day);
+    const date = new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day));
+    return new Intl.DateTimeFormat(this._locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(date);
+  }
+
   _birthdayText(person) {
     const t = this._t;
+    if (person.deceased) {
+      const died = this._partial(person.death_date);
+      return died.year ? t.diedIn(died.year) : t.deceased;
+    }
     const parts = this._partial(person.birth_date);
     if (!parts.month) return parts.year ? parts.year : "";
     const day = this._dayMonth(+parts.month, +parts.day);
-    if (person.deceased) return day;
     return person.age === null || person.age === undefined ? `${day} · ${t.yearUnknown}` : `${day} · ${t.years(person.age)}`;
   }
 
@@ -417,7 +450,8 @@ class AddressBookPanel extends HTMLElement {
   }
 
   _personLink(person, extra = "") {
-    return `<button type="button" class="link" data-open="${esc(person.id)}">${esc(person.name)}${extra ? ` <span class="muted">· ${esc(extra)}</span>` : ""}</button>`;
+    const tail = extra || (person.deceased ? this._t.deceased : "");
+    return `<button type="button" class="link" data-open="${esc(person.id)}">${esc(person.name)}${tail ? ` <span class="muted">· ${esc(tail)}</span>` : ""}</button>`;
   }
 
   _renderPerson() {
@@ -428,14 +462,20 @@ class AddressBookPanel extends HTMLElement {
 
     let sub = "";
     const parts = this._partial(person.birth_date);
-    if (person.deceased) sub = t.deceased;
-    else if (parts.month && person.next_birthday) {
+    if (person.deceased) {
+      const bits = [];
+      if (person.birth_date) bits.push(t.bornOn(this._partialText(person.birth_date)));
+      bits.push(person.death_date ? t.diedOn(this._partialText(person.death_date)) : t.deceased);
+      if (person.age_at_death !== null && person.age_at_death !== undefined) bits.push(t.aged(person.age_at_death));
+      sub = bits.join(" · ");
+    } else if (parts.month && person.next_birthday) {
       const day = this._dayMonth(+parts.month, +parts.day);
       const line = t.birthdayLine(day, person.days_until_birthday, person.age === null ? "" : person.age + (person.days_until_birthday === 0 ? 0 : 1));
       sub = person.age === null ? line : `${t.years(person.age)} · ${line}`;
     } else if (person.age !== null && person.age !== undefined) sub = t.years(person.age);
 
-    const mates = household ? household.members.filter((m) => m.id !== person.id) : [];
+    // Someone who has died is not listed as living with the others any more.
+    const mates = household ? household.members.filter((m) => m.id !== person.id && (person.deceased || !m.deceased)) : [];
     const address = household
       ? `<div class="big">${esc(household.street_line)}${household.street2 ? `<br>${esc(household.street2)}` : ""}<br>${esc([household.postal_code, household.city].filter(Boolean).join(" "))}${household.country ? `<br>${esc(household.country)}` : ""}</div>
          ${mates.length ? `<div class="muted">${esc(t.with)} ${mates.map((m) => this._personLink(m)).join(", ")}</div>` : ""}
@@ -472,7 +512,7 @@ class AddressBookPanel extends HTMLElement {
       ${this._error ? `<p class="error">${esc(t.failed)} ${esc(this._error)}</p>` : ""}
       ${confirm}
       <div class="grid">
-        <section class="card"><h2 class="cap">${esc(t.livesAt)}</h2>${address}</section>
+        <section class="card"><h2 class="cap">${esc(person.deceased ? t.livedAt : t.livesAt)}</h2>${address}</section>
         <section class="card"><h2 class="cap">${esc(t.reach)}</h2>${contact || `<p class="muted">–</p>`}${person.notes ? `<h2 class="cap">${esc(t.notes)}</h2><p style="white-space:pre-line">${esc(person.notes)}</p>` : ""}</section>
       </div>
       <section class="card"><h2 class="cap">${esc(t.family)}</h2>${direct ? `<div class="cols">${direct}</div>` : `<p class="muted">${esc(t.noFamily)}</p>`}${more}</section>
@@ -482,7 +522,15 @@ class AddressBookPanel extends HTMLElement {
   _startForm(detail) {
     const person = detail ? detail.person : null;
     const birth = this._partial(person ? person.birth_date : "");
+    const death = this._partial(person ? person.death_date : "");
     const household = detail ? detail.household : null;
+    // The address as it is stored, to go back to when "correct this address" is chosen.
+    const home = {
+      street: household ? household.street : "", house_number: household ? household.house_number : "",
+      house_number_addition: household ? household.house_number_addition : "",
+      postal_code: household ? household.postal_code : "", city: household ? household.city : "",
+      country: household ? household.country : "",
+    };
     this._form = {
       id: person ? person.id : null,
       original: person,
@@ -492,18 +540,18 @@ class AddressBookPanel extends HTMLElement {
       nickname: person ? person.nickname : "",
       gender: person ? person.gender || "" : "",
       day: birth.day, month: birth.month, year: birth.year,
+      deceased: person ? !!person.deceased : false,
+      d_day: death.day, d_month: death.month, d_year: death.year,
       phone: person && person.phones[0] ? person.phones[0].value : "",
       email: person && person.emails[0] ? person.emails[0].value : "",
       notes: person ? person.notes : "",
       send_birthday_card: person ? person.send_birthday_card : false,
       mode: person ? "keep" : "none",
       had_household: !!household,
+      housemates: household ? household.members.filter((m) => m.id !== person.id && !m.deceased).map((m) => m.name) : [],
       household_id: "",
       household_query: "",
-      street: household ? household.street : "", house_number: household ? household.house_number : "",
-      house_number_addition: household ? household.house_number_addition : "",
-      postal_code: household ? household.postal_code : "", city: household ? household.city : "",
-      country: household ? household.country : "",
+      home, ...home,
       relation: "child_of", family: [], family_query: "",
     };
     this._view = { name: "form" };
@@ -517,17 +565,21 @@ class AddressBookPanel extends HTMLElement {
   _renderForm() {
     const t = this._t;
     const f = this._form;
-    const months = this._months().map((name, i) => `<option value="${i + 1}"${String(i + 1) === f.month ? " selected" : ""}>${esc(name)}</option>`).join("");
+    const monthNames = this._months();
+    const monthOptions = (chosen) => monthNames.map((name, i) => `<option value="${i + 1}"${String(i + 1) === chosen ? " selected" : ""}>${esc(name)}</option>`).join("");
+    // The fields of a choice sit next to its label, not inside it: a label
+    // around text fields would hand every click to the radio button.
     const choice = (mode, label, inner = "") =>
-      `<label class="choice${f.mode === mode ? " on" : ""}"><input type="radio" name="mode" value="${mode}" data-field="mode"${f.mode === mode ? " checked" : ""}><span class="body"><span>${esc(label)}</span>${f.mode === mode ? inner : ""}</span></label>`;
+      `<div class="choice${f.mode === mode ? " on" : ""}"><label class="pick"><input id="f-mode-${mode}" type="radio" name="mode" value="${mode}" data-field="mode"${f.mode === mode ? " checked" : ""}><span>${esc(label)}</span></label>${f.mode === mode && inner ? `<div class="inner">${inner}</div>` : ""}</div>`;
 
     const words = f.household_query.toLowerCase().split(/\s+/).filter(Boolean);
     const households = this._overview.households
       .filter((h) => words.every((w) => `${h.address} ${h.members.map((m) => m.name).join(" ")}`.toLowerCase().includes(w)))
       .map((h) => `<button type="button" class="${h.id === f.household_id ? "on" : ""}" data-household="${esc(h.id)}"><span>${esc(h.address)}</span><span class="muted">${esc(h.members.map((m) => m.name).join(", "))}</span></button>`).join("");
     const existing = `<label class="field">${esc(t.existingHint)}<input id="f-hq" type="search" value="${esc(f.household_query)}" data-field="household_query"></label><div class="options">${households || `<p class="muted" style="padding:12px">${esc(t.noMatch)}</p>`}</div>`;
-    const addressFields = `<div class="fields">${this._input("street", t.street, f.street)}<span class="small">${this._input("house_number", t.number, f.house_number, 'inputmode="numeric"')}</span><span class="small">${this._input("house_number_addition", t.addition, f.house_number_addition)}</span></div>
-      <div class="fields"><span class="small">${this._input("postal_code", t.postal, f.postal_code)}</span>${this._input("city", t.city, f.city)}<span class="small">${this._input("country", t.country, f.country, 'maxlength="2"')}</span></div>`;
+    const addressFields = `<div class="fields"><span class="wide">${this._input("street", t.street, f.street)}</span><span class="small">${this._input("house_number", t.number, f.house_number, 'inputmode="numeric"')}</span><span class="small">${this._input("house_number_addition", t.addition, f.house_number_addition)}</span></div>
+      <div class="fields"><span class="small">${this._input("postal_code", t.postal, f.postal_code)}</span><span class="wide">${this._input("city", t.city, f.city)}</span><span class="small">${this._input("country", t.country, f.country, 'maxlength="2" placeholder="NL"')}</span></div>`;
+    const alsoFor = f.housemates.length ? `<p class="muted">${esc(t.alsoFor)} ${esc(f.housemates.join(", "))}</p>` : "";
 
     let familyStep = "";
     if (!f.id) {
@@ -560,16 +612,22 @@ class AddressBookPanel extends HTMLElement {
           <label class="field">${esc(t.gender)}<select id="f-gender" data-field="gender"><option value="">${esc(t.notSaid)}</option>${["male", "female", "other"].map((g) => `<option value="${g}"${f.gender === g ? " selected" : ""}>${esc(t[g])}</option>`).join("")}</select></label></div>
         <div class="cap">${esc(t.birthday)}</div>
         <div class="fields"><span class="small">${this._input("day", t.day, f.day, 'inputmode="numeric" maxlength="2"')}</span>
-          <label class="field">${esc(t.month)}<select id="f-month" data-field="month"><option value="">–</option>${months}</select></label>
+          <label class="field">${esc(t.month)}<select id="f-month" data-field="month"><option value="">–</option>${monthOptions(f.month)}</select></label>
           <span class="small">${this._input("year", t.year, f.year, `inputmode="numeric" maxlength="4" placeholder="${esc(t.unknown)}"`)}</span></div>
         <p class="muted">${esc(t.noYear)}</p>
+        <label class="check"><input id="f-deceased" type="checkbox" data-field="deceased"${f.deceased ? " checked" : ""}>${esc(t.hasDied)}</label>
+        ${f.deceased ? `<div class="cap">${esc(t.died)}</div>
+        <div class="fields"><span class="small">${this._input("d_day", t.day, f.d_day, 'inputmode="numeric" maxlength="2"')}</span>
+          <label class="field">${esc(t.month)}<select id="f-d_month" data-field="d_month"><option value="">–</option>${monthOptions(f.d_month)}</select></label>
+          <span class="small">${this._input("d_year", t.year, f.d_year, `inputmode="numeric" maxlength="4" placeholder="${esc(t.unknown)}"`)}</span></div>
+        <p class="muted">${esc(t.diedHint)}</p>` : ""}
         <div class="fields"><label class="field">${esc(t.phone)}<input id="f-phone" type="tel" value="${esc(f.phone)}" data-field="phone"></label><label class="field">${esc(t.email)}<input id="f-email" type="email" value="${esc(f.email)}" data-field="email"></label></div>
         <label class="field">${esc(t.notes)}<textarea id="f-notes" data-field="notes">${esc(f.notes)}</textarea></label>
         <label class="check"><input type="checkbox" data-field="send_birthday_card"${f.send_birthday_card ? " checked" : ""}>${esc(t.card)}</label>
       </section>
       <section class="card"><h2>${esc(t.where(f.given_name))}</h2>
         ${f.id ? choice("keep", t.keep) : ""}
-        ${f.id && f.had_household ? choice("update", t.updateAddress, addressFields) : ""}
+        ${f.id && f.had_household ? choice("update", t.updateAddress, alsoFor + addressFields) : ""}
         ${this._overview.households.length ? choice("existing", t.existing, existing) : ""}
         ${choice("new", t.newAddress, addressFields)}
         ${choice("none", t.none)}
@@ -592,13 +650,17 @@ class AddressBookPanel extends HTMLElement {
     const field = target.dataset.field;
     if (!field || !this._form) return;
     const f = this._form;
+    const previous = f[field];
     if (target.type === "checkbox") f[field] = target.checked;
     else f[field] = target.value;
-    if (field === "mode" && f.mode === "new" && f.id && event.type === "change") {
-      Object.assign(f, { street: "", house_number: "", house_number_addition: "", postal_code: "", city: "", country: "" });
+    if (field === "mode" && f.id && previous !== f.mode) {
+      // A new address starts empty; correcting starts from the address as it is.
+      // What was typed for the one must never end up in the other.
+      if (f.mode === "new") Object.assign(f, { street: "", house_number: "", house_number_addition: "", postal_code: "", city: "", country: "" });
+      else if (f.mode === "update") Object.assign(f, f.home);
     }
     // Only redraw when the screen has to change; typing in a text field does not.
-    if (["mode", "household_query", "family_query", "relation"].includes(field) || (field === "given_name" && event.type === "change")) this._render();
+    if (["mode", "household_query", "family_query", "relation", "deceased"].includes(field) || (field === "given_name" && event.type === "change")) this._render();
   }
 
   async _onClick(event) {
@@ -651,11 +713,14 @@ class AddressBookPanel extends HTMLElement {
     const fail = (message) => { this._error = message; this._render(); };
     if (!f.given_name.trim()) return fail(t.needGiven);
     if (!!f.day.trim() !== !!f.month) return fail(t.needDay);
+    if (f.deceased && !!f.d_day.trim() !== !!f.d_month) return fail(t.needDay);
     const pad = (n, width) => String(n).trim().padStart(width, "0");
-    let birth = null;
-    if (f.month && f.year.trim()) birth = `${pad(f.year, 4)}-${pad(f.month, 2)}-${pad(f.day, 2)}`;
-    else if (f.month) birth = `--${pad(f.month, 2)}-${pad(f.day, 2)}`;
-    else if (f.year.trim()) birth = pad(f.year, 4);
+    const partial = (day, month, year) => {
+      if (month && year.trim()) return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
+      if (month) return `--${pad(month, 2)}-${pad(day, 2)}`;
+      return year.trim() ? pad(year, 4) : null;
+    };
+    const birth = partial(f.day, f.month, f.year);
 
     const keepRest = (list, value) => {
       const rest = (list || []).slice(1);
@@ -669,6 +734,8 @@ class AddressBookPanel extends HTMLElement {
       nickname: f.nickname.trim(),
       gender: f.gender || null,
       birth_date: birth,
+      deceased: !!f.deceased,
+      death_date: f.deceased ? partial(f.d_day, f.d_month, f.d_year) : null,
       phones: keepRest(f.original && f.original.phones, f.phone),
       emails: keepRest(f.original && f.original.emails, f.email),
       notes: f.notes,

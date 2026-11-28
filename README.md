@@ -37,10 +37,15 @@ The integration adds **Address Book** to the sidebar, for everyone who logs in.
 - **One person**: age and next birthday, the address with who else lives
   there, phone and e-mail, the note, and family: partner, children and parents
   as entered, and everyone else (sibling, grandparent, aunt, cousin) worked
-  out from those.
+  out from those. For someone who has died: the dates of birth and death and
+  the age they reached.
 - **Add or change a person** in one form. You never see a household: you
   choose "with someone already in the address book" or "at a new address".
   When adding, you can say whose child, parent or partner the person is.
+  Tick "Has died" to record a death, with a full date, only a year, or no date
+  at all. Birthdays then stop, a day of remembrance takes their place when the
+  day is known, and the person is no longer listed as living with the others
+  at the address. Family links stay.
 
 Removing a person also removes their family links, and an address where nobody
 lives any more.

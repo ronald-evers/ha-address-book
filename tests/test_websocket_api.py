@@ -91,6 +91,8 @@ async def test_overview(ask) -> None:
         "birth_date": "1960-06-15",
         "age": 65,
         "deceased": False,
+        "death_date": None,
+        "age_at_death": None,
         "next_birthday": "2026-06-15",
         "days_until_birthday": 7,
         "household_id": "h-piet",
@@ -358,3 +360,74 @@ async def test_panel_file_is_served(hass: HomeAssistant, entry: MockConfigEntry,
     response = await client.get("/address_book_static/address-book-panel.js")
     assert response.status == 200
     assert 'customElements.define("address-book-panel"' in await response.text()
+
+
+async def test_death(entry: MockConfigEntry, ask) -> None:
+    """Someone who has died: with a date, with only a year, or without a date."""
+    data = entry.runtime_data
+
+    # Piet (born 15 June 1960) died on 3 March 2026, aged 65.
+    answer = await ask(
+        "save_person", person_id="piet", person={"deceased": True, "death_date": "2026-03-03"}
+    )
+    assert answer["result"] == {"id": "piet"}
+    assert data.book.people["piet"].is_deceased
+    assert str(data.book.people["piet"].death_date) == "2026-03-03"
+
+    person = (await ask("person", person_id="piet"))["result"]["person"]
+    assert person["deceased"] is True
+    assert person["death_date"] == "2026-03-03"
+    assert person["age_at_death"] == 65
+    assert person["age"] is None
+    assert person["next_birthday"] is None
+    # He is still Tom's father and Maria's husband, and keeps his address.
+    assert data.book.parent_ids("tom") == ["piet", "maria"]
+    assert data.book.partner_ids("maria") == ["piet"]
+    assert person["household_id"] == "h-piet"
+
+    # The people he lived with can see that he has died.
+    maria = (await ask("person", person_id="maria"))["result"]
+    members = {m["id"]: m["deceased"] for m in maria["household"]["members"]}
+    assert members == {"piet": True, "maria": False}
+    assert maria["couples"][0]["deceased"] is True
+
+    # In the list: no birthday any more, a day of remembrance instead.
+    overview = (await ask("overview"))["result"]
+    row = next(p for p in overview["people"] if p["id"] == "piet")
+    assert (row["deceased"], row["death_date"], row["age_at_death"]) == (True, "2026-03-03", 65)
+
+    # Only the year known: no age, because it depends on the day.
+    await ask("save_person", person_id="piet", person={"death_date": "2026"})
+    person = (await ask("person", person_id="piet"))["result"]["person"]
+    assert (person["deceased"], person["death_date"], person["age_at_death"]) == (True, "2026", None)
+
+    # No date at all, only the fact.
+    await ask("save_person", person_id="piet", person={"deceased": True, "death_date": ""})
+    person = (await ask("person", person_id="piet"))["result"]["person"]
+    assert (person["deceased"], person["death_date"], person["age_at_death"]) == (True, None, None)
+
+    # Entered by mistake: taking it back brings the birthday back.
+    await ask("save_person", person_id="piet", person={"deceased": False, "death_date": None})
+    person = (await ask("person", person_id="piet"))["result"]["person"]
+    assert person["deceased"] is False
+    assert person["age"] == 65
+    assert person["next_birthday"] == "2026-06-15"
+
+    # A date that does not exist is refused and changes nothing.
+    refused = await ask("save_person", person_id="piet", person={"death_date": "2026-02-30"})
+    assert refused["error"]["code"] == "invalid"
+    assert not data.book.people["piet"].is_deceased
+
+
+async def test_death_shows_on_the_calendar(entry: MockConfigEntry, ask) -> None:
+    """After a death the birthday goes from the coming dates, the remembrance comes."""
+    before = (await ask("overview"))["result"]["upcoming"]
+    assert [(e["kind"], e["person_ids"]) for e in before if "piet" in e["person_ids"]] == [
+        ("birthday", ["piet"])
+    ]
+
+    await ask("save_person", person_id="piet", person={"death_date": "2025-06-20"})
+    after = (await ask("overview"))["result"]["upcoming"]
+    assert [(e["kind"], e["person_ids"]) for e in after if "piet" in e["person_ids"]] == [
+        ("death_anniversary", ["piet"])
+    ]

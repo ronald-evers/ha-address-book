@@ -53,6 +53,8 @@ _PERSON_FIELDS = {
     vol.Optional("nickname"): str,
     vol.Optional("gender"): vol.Any(None, "male", "female", "other"),
     vol.Optional("birth_date"): vol.Any(None, str),
+    vol.Optional("death_date"): vol.Any(None, str),
+    vol.Optional("deceased"): bool,
     vol.Optional("emails"): [{vol.Required("value"): str, vol.Optional("label"): str}],
     vol.Optional("phones"): [{vol.Required("value"): str, vol.Optional("label"): str}],
     vol.Optional("send_birthday_card"): bool,
@@ -95,9 +97,13 @@ def _loaded(
 def _person_row(book: AddressBook, person: Person, on: date) -> dict[str, Any]:
     """One line in the list of people."""
     birth = person.birth_date
+    death = person.death_date
     birthday = next_occurrence(birth, on) if birth is not None else None
     if person.is_deceased:
         birthday = None
+    age_at_death = None
+    if birth is not None and death is not None and death.is_full:
+        age_at_death = age_on(birth, death.to_date())
     household = (
         book.households[person.household_id] if person.household_id is not None else None
     )
@@ -111,6 +117,8 @@ def _person_row(book: AddressBook, person: Person, on: date) -> dict[str, Any]:
         "birth_date": str(birth) if birth is not None else None,
         "age": age_on(birth, on) if birth is not None and not person.is_deceased else None,
         "deceased": person.is_deceased,
+        "death_date": str(death) if death is not None else None,
+        "age_at_death": age_at_death,
         "next_birthday": birthday.isoformat() if birthday is not None else None,
         "days_until_birthday": (birthday - on).days if birthday is not None else None,
         "household_id": person.household_id,
@@ -126,7 +134,12 @@ def _household_row(book: AddressBook, household: Household) -> dict[str, Any]:
         "address": household.address_line,
         "street_line": household.street_line,
         "members": [
-            {"id": member.id, "name": member.full_name, "given_name": member.given_name}
+            {
+                "id": member.id,
+                "name": member.full_name,
+                "given_name": member.given_name,
+                "deceased": member.is_deceased,
+            }
             for member in book.household_members(household.id)
         ],
     }
@@ -289,8 +302,9 @@ def ws_save_person(
         else:
             connection.send_error(msg["id"], ERR_NOT_FOUND, "Unknown person")
             return
-        if fields.get("birth_date") == "":
-            fields["birth_date"] = None
+        for key in ("birth_date", "death_date"):
+            if fields.get(key) == "":
+                fields[key] = None
 
         mode = address["mode"]
         if mode == ADDRESS_NONE:
