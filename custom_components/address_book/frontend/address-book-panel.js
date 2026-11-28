@@ -100,6 +100,21 @@ const TEXT = {
     partner_of: "partner of",
     pick: "Search for someone in the address book",
     familyHint: "Grandparents, aunts, cousins and the rest follow by themselves.",
+    linkFamily: "Link family",
+    storedNow: "Stored now",
+    newLink: "New link",
+    typeName: "Type a name to choose someone.",
+    link: "Link",
+    done: "Done",
+    linked: "Stored:",
+    change: "choose someone else",
+    unlinkAsk: (line) => `Remove the link “${line}”? Both people stay in the address book.`,
+    says: (relation, gender) => ({
+      parent_of: { male: "is the father of", female: "is the mother of" }[gender] || "is a parent of",
+      child_of: { male: "is the son of", female: "is the daughter of" }[gender] || "is a child of",
+      spouse_of: "is married to",
+      partner_of: "is the partner of",
+    }[relation]),
     save: "Save",
     needGiven: "Fill in a given name.",
     needDay: "Fill in both day and month, or leave both empty.",
@@ -201,6 +216,29 @@ const TEXT = {
     partner_of: "partner van",
     pick: "Zoek iemand uit het adresboek",
     familyHint: "Opa, oma, tante, neef en nicht volgen daarna vanzelf.",
+    linkFamily: "Familie koppelen",
+    storedNow: "Nu vastgelegd",
+    newLink: "Nieuwe koppeling",
+    typeName: "Typ een naam om iemand te kiezen.",
+    link: "Koppelen",
+    done: "Klaar",
+    linked: "Vastgelegd:",
+    change: "iemand anders kiezen",
+    unlinkAsk: (line) => `De koppeling ‘${line}’ verwijderen? Beide personen blijven in het adresboek.`,
+    problems: {
+      "this relationship already exists": "deze koppeling bestaat al.",
+      "these two are already linked as a couple": "deze twee zijn al als stel gekoppeld. Verwijder eerst die koppeling.",
+      "a person cannot be their own ancestor": "iemand kan niet zijn eigen voorouder zijn.",
+      "a relationship needs two different people": "kies twee verschillende personen.",
+      "Unknown person": "deze persoon staat niet meer in het adresboek.",
+      "Unknown relationship": "deze koppeling bestaat niet meer.",
+    },
+    says: (relation, gender) => ({
+      parent_of: { male: "is de vader van", female: "is de moeder van" }[gender] || "is ouder van",
+      child_of: { male: "is de zoon van", female: "is de dochter van" }[gender] || "is kind van",
+      spouse_of: "is getrouwd met",
+      partner_of: "is de partner van",
+    }[relation]),
     save: "Opslaan",
     needGiven: "Vul een voornaam in.",
     needDay: "Vul dag en maand allebei in, of laat ze allebei leeg.",
@@ -230,6 +268,7 @@ p { margin: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 24px; }
 button, .btn { font: inherit; font-size: 15px; font-weight: 500; min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--divider-color, #c4c8ce); background: var(--card-background-color, #fff); color: var(--primary-text-color, #1c1c1e); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
 button.danger { color: var(--error-color, #b3261e); border-color: var(--error-color, #b3261e); }
 button.link { border: 0; background: none; padding: 0; min-height: 44px; color: var(--primary-color, #03a9f4); border-radius: 4px; text-align: left; }
@@ -263,6 +302,10 @@ label.check { display: flex; align-items: center; gap: 12px; min-height: 44px; f
 .options button.on .muted { color: inherit; }
 .options button:last-child { border-bottom: 0; }
 .error { color: var(--error-color, #b3261e); font-weight: 500; }
+.ok { color: var(--success-color, #2e7d32); font-weight: 500; }
+.box { border-top: 1px solid var(--divider-color, #e0e3e7); padding-top: 16px; display: flex; flex-direction: column; gap: 16px; }
+.line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 44px; }
+.line > span:first-child { flex: 1 1 240px; }
 .big { font-size: 18px; line-height: 1.45; }
 .end { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
 .stack { display: flex; flex-direction: column; gap: 6px; }
@@ -515,7 +558,52 @@ class AddressBookPanel extends HTMLElement {
         <section class="card"><h2 class="cap">${esc(person.deceased ? t.livedAt : t.livesAt)}</h2>${address}</section>
         <section class="card"><h2 class="cap">${esc(t.reach)}</h2>${contact || `<p class="muted">–</p>`}${person.notes ? `<h2 class="cap">${esc(t.notes)}</h2><p style="white-space:pre-line">${esc(person.notes)}</p>` : ""}</section>
       </div>
-      <section class="card"><h2 class="cap">${esc(t.family)}</h2>${direct ? `<div class="cols">${direct}</div>` : `<p class="muted">${esc(t.noFamily)}</p>`}${more}</section>
+      <section class="card"><div class="row"><h2 class="cap">${esc(t.family)}</h2>${this._view.link ? "" : `<button type="button" data-action="link">${esc(t.linkFamily)}</button>`}</div>${direct ? `<div class="cols">${direct}</div>` : `<p class="muted">${esc(t.noFamily)}</p>`}${more}${this._view.link ? this._renderLink() : ""}</section>
+    </div>`;
+  }
+
+  _linkSentence(relation, other) {
+    const { person } = this._detail;
+    return `${person.name} ${this._t.says(relation, person.gender || "")} ${other.name}`;
+  }
+
+  _renderLink() {
+    const t = this._t;
+    const link = this._view.link;
+    const { person, couples, children, parents } = this._detail;
+
+    // What is stored now, each with a way to take it away again.
+    const stored = [
+      ...couples.map((c) => ({ id: c.relationship_id, text: `${this._linkSentence(c.type === "spouse" ? "spouse_of" : "partner_of", c)}${c.ended ? ` (${t.ex.toLowerCase()})` : ""}` })),
+      ...children.map((c) => ({ id: c.relationship_id, text: this._linkSentence("parent_of", c) })),
+      ...parents.map((c) => ({ id: c.relationship_id, text: this._linkSentence("child_of", c) })),
+    ].map((item) => (link.removing === item.id
+      ? `<div class="line"><span>${esc(t.unlinkAsk(item.text))}</span><span class="chips"><button type="button" id="l-unlink-no" data-action="unlink-no">${esc(t.cancel)}</button><button type="button" class="danger" data-unlink-yes="${esc(item.id)}">${esc(t.removeYes)}</button></span></div>`
+      : `<div class="line"><span>${esc(item.text)}</span><button type="button" data-unlink="${esc(item.id)}">${esc(t.remove)}</button></div>`)).join("");
+
+    // Someone who is linked directly already cannot be linked again.
+    const taken = new Set([person.id, ...children.map((c) => c.id), ...parents.map((c) => c.id), ...couples.filter((c) => !c.ended).map((c) => c.id)]);
+    const other = link.other_id ? this._overview.people.find((p) => p.id === link.other_id) : null;
+    const words = link.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const candidates = !other && words.length
+      ? this._overview.people.filter((p) => !taken.has(p.id) && this._matches(p, words)).slice(0, 8)
+          .map((p) => `<button type="button" data-link-pick="${esc(p.id)}"><span>${esc(p.name)}</span><span class="muted">${esc([this._birthdayText(p), p.city].filter(Boolean).join(" · "))}</span></button>`).join("")
+      : "";
+    const relations = ["child_of", "parent_of", "spouse_of", "partner_of"].map((r) => `<option value="${r}"${link.relation === r ? " selected" : ""}>${esc(t[r])}</option>`).join("");
+    const who = other
+      ? `<div class="stack"><div class="big">${esc(other.name)}</div><button type="button" class="link" data-action="link-clear">${esc(t.change)}</button></div>`
+      : `<label class="field">${esc(t.pick)}<input id="l-query" type="search" value="${esc(link.query)}" data-link="query"></label>`;
+
+    return `<div class="box">
+      ${link.done ? `<p class="ok" role="status">✓ ${esc(t.linked)} ${esc(link.done)}.</p>` : ""}
+      ${stored ? `<div class="stack"><div class="cap">${esc(t.storedNow)}</div>${stored}</div>` : ""}
+      <div class="stack" style="gap:12px"><div class="cap">${esc(t.newLink)}</div>
+        <div class="fields"><label class="field">${esc(t.is(person.given_name))}<select id="l-relation" data-link="relation">${relations}</select></label>${who}</div>
+        ${candidates ? `<div class="options">${candidates}</div>` : ""}
+        ${!other && words.length && !candidates ? `<p class="muted">${esc(t.noMatch)}</p>` : ""}
+        ${other ? `<p class="big">${esc(this._linkSentence(link.relation, other))}.</p><p class="muted">${esc(t.familyHint)}</p>` : `<p class="muted">${esc(t.typeName)}</p>`}
+      </div>
+      <div class="end"><button type="button" data-action="link-close">${esc(t.done)}</button><button type="button" id="l-save" class="primary" data-action="link-save"${other ? "" : " disabled"}>${esc(t.link)}</button></div>
     </div>`;
   }
 
@@ -647,6 +735,12 @@ class AddressBookPanel extends HTMLElement {
       this._render();
       return;
     }
+    if (target.dataset.link && this._view.link) {
+      this._view.link[target.dataset.link] = target.value;
+      this._view.link.done = "";
+      this._render();
+      return;
+    }
     const field = target.dataset.field;
     if (!field || !this._form) return;
     const f = this._form;
@@ -675,6 +769,17 @@ class AddressBookPanel extends HTMLElement {
       return this._render();
     }
     if (data.familyRemove) { this._form.family.splice(+data.familyRemove, 1); return this._render(); }
+    if (data.linkPick) {
+      Object.assign(this._view.link, { other_id: data.linkPick, query: "", done: "" });
+      this._render();
+      return this._focus("l-save");
+    }
+    if (data.unlink) {
+      Object.assign(this._view.link, { removing: data.unlink, done: "" });
+      this._render();
+      return this._focus("l-unlink-no");
+    }
+    if (data.unlinkYes) return this._unlink(data.unlinkYes);
     switch (data.action) {
       case "list": this._view = { name: "list" }; this._error = ""; return this._loadOverview();
       case "add": this._startForm(null); return this._render();
@@ -687,12 +792,62 @@ class AddressBookPanel extends HTMLElement {
       case "copy":
         try { await navigator.clipboard.writeText(data.text); target.textContent = this._t.copied; } catch (err) { /* no clipboard */ }
         return undefined;
+      case "link":
+        this._view.link = { relation: "child_of", query: "", other_id: "", removing: "", done: "" };
+        this._render();
+        return this._focus("l-relation");
+      case "link-close": this._view.link = null; this._error = ""; return this._render();
+      case "link-clear": this._view.link.other_id = ""; this._render(); return this._focus("l-query");
+      case "link-save": return this._linkSave();
+      case "unlink-no": this._view.link.removing = ""; return this._render();
       case "remove": this._view.confirm = true; return this._render();
       case "remove-no": this._view.confirm = false; return this._render();
       case "remove-yes": return this._remove();
       case "save": return this._save();
       default: return undefined;
     }
+  }
+
+  _problem(err) {
+    const message = err.message || String(err);
+    return (this._t.problems && this._t.problems[message]) || message;
+  }
+
+  _focus(id) {
+    const element = this.shadowRoot.getElementById(id);
+    if (element) element.focus();
+  }
+
+  async _linkSave() {
+    const link = this._view.link;
+    const other = link && this._overview.people.find((p) => p.id === link.other_id);
+    if (!other) return;
+    const personId = this._view.id;
+    const sentence = this._linkSentence(link.relation, other);
+    try {
+      await this._ws({ type: "address_book/link_family", person_id: personId, relation: link.relation, other_id: other.id });
+      this._detail = await this._ws({ type: "address_book/person", person_id: personId });
+      this._error = "";
+      // Stay open with the same choice: the next child is often next.
+      this._view.link = { relation: link.relation, query: "", other_id: "", removing: "", done: sentence };
+    } catch (err) {
+      this._error = this._problem(err);
+    }
+    this._render();
+    this._focus("l-query");
+  }
+
+  async _unlink(relationshipId) {
+    const personId = this._view.id;
+    try {
+      await this._ws({ type: "address_book/unlink_family", relationship_id: relationshipId });
+      this._detail = await this._ws({ type: "address_book/person", person_id: personId });
+      this._error = "";
+    } catch (err) {
+      this._error = this._problem(err);
+    }
+    if (this._view.link) this._view.link.removing = "";
+    this._render();
   }
 
   async _remove() {

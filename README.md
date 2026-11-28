@@ -5,8 +5,8 @@ they are related, and the dates that matter.
 
 > **Early development.** Storage, a panel in the sidebar, services, a calendar,
 > two sensors and a daily reminder event are built and tested. The panel adds,
-> changes and removes people; linking family afterwards, groups and events
-> still go through services.
+> changes and removes people and links them as family; groups and events still
+> go through services.
 
 ## What it is for
 
@@ -46,6 +46,13 @@ The integration adds **Address Book** to the sidebar, for everyone who logs in.
   at all. Birthdays then stop, a day of remembrance takes their place when the
   day is known, and the person is no longer listed as living with the others
   at the address. Family links stay.
+
+- **Link family** on a person's page, for two people who are both in the
+  address book already: choose "child of", "parent of", "married to" or
+  "partner of" and search for the other. The panel says in plain words what
+  will be stored ("Anna is the mother of Sam") before you confirm, and stays
+  open for the next one. The same box lists what is stored now, each with a
+  button to remove that link; the people themselves stay.
 
 Removing a person also removes their family links, and an address where nobody
 lives any more.

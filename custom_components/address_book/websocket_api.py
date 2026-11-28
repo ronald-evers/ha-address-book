@@ -1,4 +1,4 @@
-"""What the panel needs: the people, one person in full, saving and removing.
+"""What the panel needs: the people, one person in full, saving, linking and removing.
 
 A change is worked out on a copy of the address book and only then put in
 place, so a refused change leaves nothing half done.
@@ -80,6 +80,8 @@ def async_setup_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_person)
     websocket_api.async_register_command(hass, ws_save_person)
     websocket_api.async_register_command(hass, ws_delete_person)
+    websocket_api.async_register_command(hass, ws_link_family)
+    websocket_api.async_register_command(hass, ws_unlink_family)
 
 
 def _loaded(
@@ -241,11 +243,52 @@ def ws_person(
             "person": {**person.to_dict(), **_person_row(book, person, on)},
             "household": household,
             "couples": couples,
-            "children": [short(child) for child in book.children_of(person.id)],
-            "parents": [short(parent) for parent in book.parents_of(person.id)],
+            "children": [
+                {**short(child), "relationship_id": _parent_link_id(book, person.id, child.id)}
+                for child in book.children_of(person.id)
+            ],
+            "parents": [
+                {**short(parent), "relationship_id": _parent_link_id(book, parent.id, person.id)}
+                for parent in book.parents_of(person.id)
+            ],
             "derived": derived,
         },
     )
+
+
+_FAMILY_RELATIONS = vol.Any(
+    FAMILY_CHILD_OF, FAMILY_PARENT_OF, FAMILY_SPOUSE_OF, FAMILY_PARTNER_OF
+)
+
+
+def _link(book: AddressBook, person_id: str, relation: str, other_id: str) -> Relationship:
+    """Store that the person is the child, parent, spouse or partner of the other."""
+    if relation == FAMILY_CHILD_OF:
+        kind, from_id, to_id = RelationshipType.PARENT, other_id, person_id
+    elif relation == FAMILY_PARENT_OF:
+        kind, from_id, to_id = RelationshipType.PARENT, person_id, other_id
+    elif relation == FAMILY_SPOUSE_OF:
+        kind, from_id, to_id = RelationshipType.SPOUSE, person_id, other_id
+    else:
+        kind, from_id, to_id = RelationshipType.PARTNER, person_id, other_id
+    if kind is not RelationshipType.PARENT and other_id in book.partner_ids(person_id):
+        # "Married to" and "partner of" the same person at once says nothing.
+        raise ValueError("these two are already linked as a couple")
+    return book.put_relationship(
+        Relationship(id=new_id(), type=kind, from_id=from_id, to_id=to_id)
+    )
+
+
+def _parent_link_id(book: AddressBook, parent_id: str, child_id: str) -> str | None:
+    """Return the id of the relationship that makes one the parent of the other."""
+    for relationship in book.relationships.values():
+        if (
+            relationship.type is RelationshipType.PARENT
+            and relationship.from_id == parent_id
+            and relationship.to_id == child_id
+        ):
+            return relationship.id
+    return None
 
 
 def _prune_household(book: AddressBook, household_id: str | None) -> None:
@@ -270,9 +313,7 @@ def _prune_household(book: AddressBook, household_id: str | None) -> None:
         ),
         vol.Optional("family", default=list): [
             {
-                vol.Required("relation"): vol.Any(
-                    FAMILY_CHILD_OF, FAMILY_PARENT_OF, FAMILY_SPOUSE_OF, FAMILY_PARTNER_OF
-                ),
+                vol.Required("relation"): _FAMILY_RELATIONS,
                 vol.Required("person_id"): str,
             }
         ],
@@ -328,18 +369,7 @@ def ws_save_person(
         person = book.put_person(Person.from_dict(fields))
 
         for link in msg["family"]:
-            relation, other_id = link["relation"], link["person_id"]
-            if relation == FAMILY_CHILD_OF:
-                kind, from_id, to_id = RelationshipType.PARENT, other_id, person.id
-            elif relation == FAMILY_PARENT_OF:
-                kind, from_id, to_id = RelationshipType.PARENT, person.id, other_id
-            elif relation == FAMILY_SPOUSE_OF:
-                kind, from_id, to_id = RelationshipType.SPOUSE, person.id, other_id
-            else:
-                kind, from_id, to_id = RelationshipType.PARTNER, person.id, other_id
-            book.put_relationship(
-                Relationship(id=new_id(), type=kind, from_id=from_id, to_id=to_id)
-            )
+            _link(book, person.id, link["relation"], link["person_id"])
 
         if previous_household != person.household_id:
             _prune_household(book, previous_household)
@@ -370,6 +400,58 @@ def ws_delete_person(
         return
     book.remove_person(person.id)
     _prune_household(book, person.household_id)
+    data.book = book
+    data.async_schedule_save()
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "address_book/link_family",
+        vol.Required("person_id"): str,
+        vol.Required("relation"): _FAMILY_RELATIONS,
+        vol.Required("other_id"): str,
+    }
+)
+@callback
+def ws_link_family(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Link two people who are both in the address book already."""
+    if (loaded := _loaded(hass, connection, msg)) is None:
+        return
+    data = loaded[0]
+    book = AddressBook.from_dict(data.book.to_dict())
+    for person_id in (msg["person_id"], msg["other_id"]):
+        if person_id not in book.people:
+            connection.send_error(msg["id"], ERR_NOT_FOUND, "Unknown person")
+            return
+    try:
+        relationship = _link(book, msg["person_id"], msg["relation"], msg["other_id"])
+    except (ValueError, TypeError) as err:
+        connection.send_error(msg["id"], ERR_INVALID, str(err))
+        return
+    data.book = book
+    data.async_schedule_save()
+    connection.send_result(msg["id"], {"id": relationship.id})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "address_book/unlink_family", vol.Required("relationship_id"): str}
+)
+@callback
+def ws_unlink_family(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove one link between two people; the people themselves stay."""
+    if (loaded := _loaded(hass, connection, msg)) is None:
+        return
+    data = loaded[0]
+    book = AddressBook.from_dict(data.book.to_dict())
+    if msg["relationship_id"] not in book.relationships:
+        connection.send_error(msg["id"], ERR_NOT_FOUND, "Unknown relationship")
+        return
+    book.remove_relationship(msg["relationship_id"])
     data.book = book
     data.async_schedule_save()
     connection.send_result(msg["id"], {})

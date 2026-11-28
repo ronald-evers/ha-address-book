@@ -431,3 +431,87 @@ async def test_death_shows_on_the_calendar(entry: MockConfigEntry, ask) -> None:
     assert [(e["kind"], e["person_ids"]) for e in after if "piet" in e["person_ids"]] == [
         ("death_anniversary", ["piet"])
     ]
+
+
+async def test_link_family(hass: HomeAssistant, entry: MockConfigEntry, ask) -> None:
+    """Two people who are both in the book already become family."""
+    hass.config.language = "nl"
+    data = entry.runtime_data
+
+    # Anna turns out to have two more children: the stranger and Finn.
+    first = await ask("link_family", person_id="anna", relation="parent_of", other_id="vreemde")
+    assert first["success"]
+    second = await ask("link_family", person_id="finn", relation="child_of", other_id="anna")
+    assert second["success"]
+    assert set(data.book.child_ids("anna")) == {"sam", "lot", "vreemde", "finn"}
+
+    # The answer for one person carries the link, so it can be taken away again.
+    anna = (await ask("person", person_id="anna"))["result"]
+    links = {child["id"]: child["relationship_id"] for child in anna["children"]}
+    assert links["vreemde"] == first["result"]["id"]
+    assert links["finn"] == second["result"]["id"]
+    assert data.book.relationships[links["finn"]].from_id == "anna"
+
+    # Everything else follows: the two are now siblings, and Tom's cousins.
+    stranger = (await ask("person", person_id="vreemde"))["result"]
+    assert [(p["id"], p["relationship_id"]) for p in stranger["parents"]] == [
+        ("anna", links["vreemde"])
+    ]
+    derived = {d["id"]: d["label"] for d in stranger["derived"]}
+    assert derived["finn"] == "broer"
+    assert derived["sam"] == "broer"
+    assert derived["tom"] == "neef"
+    assert derived["henk"] == "opa"
+
+    # A couple.
+    couple = await ask("link_family", person_id="bas", relation="spouse_of", other_id="els")
+    assert couple["success"]
+    assert data.book.partner_ids("els") == ["bas"]
+    bas = (await ask("person", person_id="bas"))["result"]
+    assert [(c["id"], c["type"], c["relationship_id"]) for c in bas["couples"]] == [
+        ("els", "spouse", couple["result"]["id"])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("person_id", "relation", "other_id", "code"),
+    [
+        ("piet", "parent_of", "tom", "invalid"),  # already his father
+        ("tom", "child_of", "piet", "invalid"),  # the same, said the other way round
+        ("tom", "parent_of", "tom", "invalid"),  # yourself
+        ("noor", "parent_of", "henk", "invalid"),  # your own great-grandfather's parent
+        ("tom", "partner_of", "iris", "invalid"),  # already married to each other
+        ("iris", "spouse_of", "tom", "invalid"),
+        ("tom", "parent_of", "nobody", "not_found"),
+        ("nobody", "child_of", "tom", "not_found"),
+    ],
+)
+async def test_link_family_refused(
+    entry: MockConfigEntry, ask, person_id: str, relation: str, other_id: str, code: str
+) -> None:
+    """A link that cannot be is refused and changes nothing."""
+    before = entry.runtime_data.book.to_dict()
+    answer = await ask("link_family", person_id=person_id, relation=relation, other_id=other_id)
+    assert answer["error"]["code"] == code
+    assert entry.runtime_data.book.to_dict() == before
+
+
+async def test_unlink_family(entry: MockConfigEntry, ask) -> None:
+    """Taking a link away leaves both people in the book."""
+    data = entry.runtime_data
+    people = set(data.book.people)
+
+    tom = (await ask("person", person_id="tom"))["result"]
+    father = next(p for p in tom["parents"] if p["id"] == "piet")
+    assert (await ask("unlink_family", relationship_id=father["relationship_id"]))["success"]
+    assert data.book.parent_ids("tom") == ["maria"]
+
+    marriage = tom["couples"][0]["relationship_id"]
+    assert (await ask("unlink_family", relationship_id=marriage))["success"]
+    assert data.book.partner_ids("tom") == []
+    assert set(data.book.people) == people
+
+    # Linking again is possible, and a link that is gone cannot be removed twice.
+    assert (await ask("link_family", person_id="tom", relation="child_of", other_id="piet"))["success"]
+    again = await ask("unlink_family", relationship_id=marriage)
+    assert again["error"]["code"] == "not_found"
