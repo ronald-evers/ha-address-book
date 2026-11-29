@@ -469,6 +469,9 @@ class AddressBook:
             if same_way or (reverse and not directed):
                 raise ValueError("this relationship already exists")
 
+        if _ends_before_it_starts(relationship.start_date, relationship.end_date):
+            raise ValueError("a relationship cannot end before it started")
+
         # A child may not also be an ancestor of its parent.
         if (
             relationship.type is RelationshipType.PARENT
@@ -606,6 +609,21 @@ class AddressBook:
         for item in data.get("events", []):
             book.put_event(Event.from_dict(item))
         return book
+
+
+def _ends_before_it_starts(start: PartialDate | None, end: PartialDate | None) -> bool:
+    """Whether two dates are certainly in the wrong order.
+
+    Dates of which too little is known to compare are given the benefit of
+    the doubt: only a year on one side and the same year on the other is fine.
+    """
+    if start is None or end is None or start.year is None or end.year is None:
+        return False
+    if end.year != start.year:
+        return end.year < start.year
+    if start.month is None or end.month is None:
+        return False
+    return (end.month, end.day) < (start.month, start.day)
 
 
 def _age_sort_key(person: Person) -> tuple[int, int, int, int, str]:

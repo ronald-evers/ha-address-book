@@ -515,3 +515,120 @@ async def test_unlink_family(entry: MockConfigEntry, ask) -> None:
     assert (await ask("link_family", person_id="tom", relation="child_of", other_id="piet"))["success"]
     again = await ask("unlink_family", relationship_id=marriage)
     assert again["error"]["code"] == "not_found"
+
+
+async def test_wedding_date(entry: MockConfigEntry, ask) -> None:
+    """A wedding date puts the anniversary on the calendar."""
+    data = entry.runtime_data
+    wim = (await ask("person", person_id="wim"))["result"]
+    (marriage,) = wim["couples"]
+    assert (marriage["id"], marriage["type"], marriage["since"], marriage["years"]) == (
+        "greet",
+        "spouse",
+        None,
+        None,
+    )
+    upcoming = (await ask("overview"))["result"]["upcoming"]
+    assert not [e for e in upcoming if e["kind"] == "wedding_anniversary"]
+
+    # Wim and Greet married on 20 June 1961; it is 8 June 2026.
+    answer = await ask(
+        "edit_couple", relationship_id=marriage["relationship_id"], start_date="1961-06-20"
+    )
+    assert answer["result"] == {"id": marriage["relationship_id"]}
+    assert str(data.book.relationships[marriage["relationship_id"]].start_date) == "1961-06-20"
+
+    (marriage,) = (await ask("person", person_id="greet"))["result"]["couples"]
+    assert (marriage["id"], marriage["since"], marriage["years"]) == ("wim", "1961-06-20", 64)
+    upcoming = (await ask("overview"))["result"]["upcoming"]
+    (anniversary,) = [e for e in upcoming if e["kind"] == "wedding_anniversary"]
+    assert (anniversary["date"], anniversary["years"], anniversary["milestone"]) == (
+        "2026-06-20",
+        65,
+        True,
+    )
+    assert set(anniversary["person_ids"]) == {"wim", "greet"}
+
+    # Day and month without a year: an anniversary, but not how many years.
+    await ask("edit_couple", relationship_id=marriage["relationship_id"], start_date="--06-20")
+    (marriage,) = (await ask("person", person_id="wim"))["result"]["couples"]
+    assert (marriage["since"], marriage["years"]) == ("--06-20", None)
+
+    # Taking the date away again.
+    await ask("edit_couple", relationship_id=marriage["relationship_id"], start_date="")
+    assert data.book.relationships[marriage["relationship_id"]].start_date is None
+
+
+async def test_partners_get_married(entry: MockConfigEntry, ask) -> None:
+    """Partners who marry stay one couple: the kind changes, nothing is added."""
+    data = entry.runtime_data
+    link = (await ask("link_family", person_id="bas", relation="partner_of", other_id="els"))["result"]["id"]
+    count = len(data.book.relationships)
+
+    answer = await ask("edit_couple", relationship_id=link, kind="spouse", start_date="2026-05-01")
+    assert answer["success"]
+    assert len(data.book.relationships) == count
+    (couple,) = (await ask("person", person_id="bas"))["result"]["couples"]
+    assert (couple["type"], couple["since"], couple["ended"]) == ("spouse", "2026-05-01", False)
+
+
+async def test_end_a_couple(hass: HomeAssistant, entry: MockConfigEntry, ask) -> None:
+    """A divorce ends the marriage and the in-laws, and keeps the history."""
+    hass.config.language = "nl"
+    data = entry.runtime_data
+    tom = (await ask("person", person_id="tom"))["result"]
+    marriage = tom["couples"][0]["relationship_id"]
+    piet = (await ask("person", person_id="piet"))["result"]
+    assert {d["id"]: d["label"] for d in piet["derived"]}["iris"] == "schoondochter"
+
+    answer = await ask("edit_couple", relationship_id=marriage, ended=True, end_date="2025-01-15")
+    assert answer["success"]
+    stored = data.book.relationships[marriage]
+    assert (stored.ended, str(stored.end_date), str(stored.start_date)) == (True, "2025-01-15", "2018-08-24")
+
+    # Still shown with Tom, as his former wife, with both dates and no count of years.
+    (couple,) = (await ask("person", person_id="tom"))["result"]["couples"]
+    assert (couple["id"], couple["ended"], couple["since"], couple["until"], couple["years"]) == (
+        "iris",
+        True,
+        "2018-08-24",
+        "2025-01-15",
+        None,
+    )
+    assert data.book.partner_ids("tom") == []
+    # Their daughter keeps both parents; Tom's father loses a daughter-in-law.
+    assert set(data.book.parent_ids("noor")) == {"tom", "iris"}
+    piet = (await ask("person", person_id="piet"))["result"]
+    assert "iris" not in {d["id"] for d in piet["derived"]}
+
+    # No date known: only the fact.
+    await ask("edit_couple", relationship_id=marriage, end_date="")
+    assert data.book.relationships[marriage].ended
+    assert data.book.relationships[marriage].end_date is None
+
+    # Together again: the end date goes, whatever is sent with it.
+    await ask("edit_couple", relationship_id=marriage, ended=False, end_date="2025-01-15")
+    stored = data.book.relationships[marriage]
+    assert (stored.ended, stored.end_date) == (False, None)
+    assert data.book.partner_ids("tom") == ["iris"]
+
+
+async def test_edit_couple_refused(entry: MockConfigEntry, ask) -> None:
+    """What cannot be is refused and changes nothing."""
+    data = entry.runtime_data
+    tom = (await ask("person", person_id="tom"))["result"]
+    marriage = tom["couples"][0]["relationship_id"]
+    father = next(p for p in tom["parents"] if p["id"] == "piet")["relationship_id"]
+    before = data.book.to_dict()
+
+    # Married on 24 August 2018: it cannot have ended before that.
+    early = await ask("edit_couple", relationship_id=marriage, ended=True, end_date="2018-08-23")
+    assert early["error"]["code"] == "invalid"
+    nonsense = await ask("edit_couple", relationship_id=marriage, start_date="2018-02-30")
+    assert nonsense["error"]["code"] == "invalid"
+    # Being someone's father has no wedding date and does not end.
+    parent = await ask("edit_couple", relationship_id=father, ended=True)
+    assert parent["error"]["code"] == "invalid"
+    missing = await ask("edit_couple", relationship_id="nothing", ended=True)
+    assert missing["error"]["code"] == "not_found"
+    assert data.book.to_dict() == before

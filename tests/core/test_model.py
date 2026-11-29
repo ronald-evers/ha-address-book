@@ -259,3 +259,43 @@ def test_deceased() -> None:
     assert not Person(id="a", given_name="A").is_deceased
     assert Person(id="a", given_name="A", deceased=True).is_deceased
     assert Person(id="a", given_name="A", death_date=PartialDate.parse("2020")).is_deceased
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "accepted"),
+    [
+        ("2018-08-24", "2025-01-15", True),
+        ("2018-08-24", "2018-08-24", True),
+        ("2018-08-24", "2018-08-23", False),
+        ("2018-08-24", "2017", False),
+        ("2018", "2017-12-31", False),
+        # Too little known to say it is wrong.
+        ("2018-08-24", "2018", True),
+        ("2018", "2018-01-01", True),
+        ("--08-24", "2017", True),
+        ("2018-08-24", "--01-01", True),
+        (None, "2017", True),
+        ("2018-08-24", None, True),
+    ],
+)
+def test_relationship_cannot_end_before_it_started(
+    start: str | None, end: str | None, accepted: bool
+) -> None:
+    """The dates of a relationship are in order, as far as they are known."""
+    book = _small_book()
+    relationship = Relationship(
+        id="r-dates",
+        type=RelationshipType.FRIEND,
+        from_id="p-mother",
+        to_id="p-child",
+        start_date=PartialDate.parse(start) if start else None,
+        end_date=PartialDate.parse(end) if end else None,
+        ended=end is not None,
+    )
+    if accepted:
+        book.put_relationship(relationship)
+        assert "r-dates" in book.relationships
+    else:
+        with pytest.raises(ValueError, match="end before it started"):
+            book.put_relationship(relationship)
+        assert "r-dates" not in book.relationships

@@ -19,6 +19,7 @@ from .core.dates import age_on, next_occurrence
 from .core.kinship import kinship
 from .core.labels import kinship_label
 from .core.model import (
+    COUPLE_TYPES,
     AddressBook,
     Household,
     Person,
@@ -82,6 +83,7 @@ def async_setup_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_delete_person)
     websocket_api.async_register_command(hass, ws_link_family)
     websocket_api.async_register_command(hass, ws_unlink_family)
+    websocket_api.async_register_command(hass, ws_edit_couple)
 
 
 def _loaded(
@@ -210,7 +212,14 @@ def ws_person(
                 "type": relationship.type.value,
                 "ended": relationship.ended,
                 "since": str(start) if start is not None else None,
-                "years": age_on(start, on) if start is not None else None,
+                "until": (
+                    str(relationship.end_date) if relationship.end_date is not None else None
+                ),
+                "years": (
+                    age_on(start, on)
+                    if start is not None and not relationship.ended
+                    else None
+                ),
             }
         )
 
@@ -455,3 +464,51 @@ def ws_unlink_family(
     data.book = book
     data.async_schedule_save()
     connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "address_book/edit_couple",
+        vol.Required("relationship_id"): str,
+        vol.Optional("kind"): vol.Any("spouse", "partner"),
+        vol.Optional("start_date"): vol.Any(None, str),
+        vol.Optional("ended"): bool,
+        vol.Optional("end_date"): vol.Any(None, str),
+    }
+)
+@callback
+def ws_edit_couple(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change a couple: married or partners, since when, and whether it has ended.
+
+    Only what is given changes. A couple that is together again has no end date.
+    """
+    if (loaded := _loaded(hass, connection, msg)) is None:
+        return
+    data = loaded[0]
+    book = AddressBook.from_dict(data.book.to_dict())
+    current = book.relationships.get(msg["relationship_id"])
+    if current is None:
+        connection.send_error(msg["id"], ERR_NOT_FOUND, "Unknown relationship")
+        return
+    try:
+        if current.type not in COUPLE_TYPES:
+            raise ValueError("only a marriage or partnership has dates and an end")
+        fields = current.to_dict()
+        if "kind" in msg:
+            fields["type"] = msg["kind"]
+        for key in ("start_date", "end_date"):
+            if key in msg:
+                fields[key] = msg[key] or None
+        if "ended" in msg:
+            fields["ended"] = msg["ended"]
+        if not fields["ended"]:
+            fields["end_date"] = None
+        book.put_relationship(Relationship.from_dict(fields))
+    except (ValueError, TypeError) as err:
+        connection.send_error(msg["id"], ERR_INVALID, str(err))
+        return
+    data.book = book
+    data.async_schedule_save()
+    connection.send_result(msg["id"], {"id": current.id})

@@ -41,6 +41,7 @@ const TEXT = {
     marriedTo: "Married to",
     partner: "Partner",
     ex: "Former partner",
+    exSpouse: "Was married to",
     children: "Children",
     parents: "Parents",
     derived: "Worked out by the address book",
@@ -114,7 +115,20 @@ const TEXT = {
       child_of: { male: "is the son of", female: "is the daughter of" }[gender] || "is a child of",
       spouse_of: "is married to",
       partner_of: "is the partner of",
+      ex_spouse_of: "was married to",
+      ex_partner_of: "was the partner of",
     }[relation]),
+    fromTo: (from, until) => [from && `from ${from}`, until && `until ${until}`].filter(Boolean).join(" "),
+    theseAre: "These two are",
+    kindSpouse: "married",
+    kindPartner: "partners (not married)",
+    weddingOn: "Married on",
+    togetherSince: "Together since",
+    weddingHint: "Everything may stay empty. With a day and month, the wedding day comes on the calendar every year; with the year as well, it says how many years.",
+    sinceHint: "Everything may stay empty.",
+    endedCheck: "No longer together (divorced or separated)",
+    endedOn: "Until",
+    endedHint: "After a divorce the in-laws go; children keep both parents. A death does not end a marriage: record that with the person.",
     save: "Save",
     needGiven: "Fill in a given name.",
     needDay: "Fill in both day and month, or leave both empty.",
@@ -157,6 +171,7 @@ const TEXT = {
     marriedTo: "Getrouwd met",
     partner: "Partner",
     ex: "Ex-partner",
+    exSpouse: "Was getrouwd met",
     children: "Kinderen",
     parents: "Ouders",
     derived: "Vanzelf afgeleid door het adresboek",
@@ -232,13 +247,28 @@ const TEXT = {
       "a relationship needs two different people": "kies twee verschillende personen.",
       "Unknown person": "deze persoon staat niet meer in het adresboek.",
       "Unknown relationship": "deze koppeling bestaat niet meer.",
+      "a relationship cannot end before it started": "de einddatum ligt vóór de begindatum.",
     },
+    badDate: "die datum bestaat niet.",
     says: (relation, gender) => ({
       parent_of: { male: "is de vader van", female: "is de moeder van" }[gender] || "is ouder van",
       child_of: { male: "is de zoon van", female: "is de dochter van" }[gender] || "is kind van",
       spouse_of: "is getrouwd met",
       partner_of: "is de partner van",
+      ex_spouse_of: "was getrouwd met",
+      ex_partner_of: "was de partner van",
     }[relation]),
+    fromTo: (from, until) => [from && `van ${from}`, until && `tot ${until}`].filter(Boolean).join(" "),
+    theseAre: "Deze twee zijn",
+    kindSpouse: "getrouwd",
+    kindPartner: "partners (niet getrouwd)",
+    weddingOn: "Getrouwd op",
+    togetherSince: "Samen sinds",
+    weddingHint: "Alles mag leeg blijven. Met dag en maand komt de trouwdag elk jaar op de kalender; met het jaar erbij ook het aantal jaren.",
+    sinceHint: "Alles mag leeg blijven.",
+    endedCheck: "Niet meer samen (gescheiden of uit elkaar)",
+    endedOn: "Tot",
+    endedHint: "Na een scheiding vervalt de schoonfamilie; kinderen houden beide ouders. Een overlijden beëindigt een huwelijk niet: vul dat bij de persoon in.",
     save: "Opslaan",
     needGiven: "Vul een voornaam in.",
     needDay: "Vul dag en maand allebei in, of laat ze allebei leeg.",
@@ -306,6 +336,7 @@ label.check { display: flex; align-items: center; gap: 12px; min-height: 44px; f
 .box { border-top: 1px solid var(--divider-color, #e0e3e7); padding-top: 16px; display: flex; flex-direction: column; gap: 16px; }
 .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 44px; }
 .line > span:first-child { flex: 1 1 240px; }
+.edit { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--secondary-background-color, #f3f4f6); }
 .big { font-size: 18px; line-height: 1.45; }
 .end { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
 .stack { display: flex; flex-direction: column; gap: 6px; }
@@ -403,6 +434,18 @@ class AddressBookPanel extends HTMLElement {
     if (!parts.year) return this._dayMonth(+parts.month, +parts.day);
     const date = new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day));
     return new Intl.DateTimeFormat(this._locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(date);
+  }
+
+  _monthOptions(chosen) {
+    return this._months().map((name, i) => `<option value="${i + 1}"${String(i + 1) === chosen ? " selected" : ""}>${esc(name)}</option>`).join("");
+  }
+
+  _compose(day, month, year) {
+    // Day, month and year from a form, as "1980-05-17", "--05-17", "1980" or nothing.
+    const pad = (n, width) => String(n).trim().padStart(width, "0");
+    if (month && year.trim()) return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
+    if (month) return `--${pad(month, 2)}-${pad(day, 2)}`;
+    return year.trim() ? pad(year, 4) : null;
   }
 
   _birthdayText(person) {
@@ -531,12 +574,9 @@ class AddressBookPanel extends HTMLElement {
     ].join("");
 
     const couple = couples.map((c) => {
-      const title = c.ended ? t.ex : c.type === "spouse" ? t.marriedTo : t.partner;
-      let since = "";
-      if (c.since && !c.ended) {
-        const p = this._partial(c.since);
-        since = `${t.since} ${p.month ? `${this._dayMonth(+p.month, +p.day)} ` : ""}${p.year}`.trim();
-      }
+      const title = c.type === "spouse" ? (c.ended ? t.exSpouse : t.marriedTo) : c.ended ? t.ex : t.partner;
+      const from = c.since ? this._partialText(c.since) : "";
+      const since = c.ended ? t.fromTo(from, c.until ? this._partialText(c.until) : "") : from ? `${t.since} ${from}` : "";
       return `<div class="stack"><div class="cap">${esc(title)}</div>${this._personLink(c)}${since ? `<div class="muted">${esc(since)}</div>` : ""}</div>`;
     }).join("");
     const group = (title, list) => list.length
@@ -552,7 +592,7 @@ class AddressBookPanel extends HTMLElement {
       ${back}
       <div class="row"><div class="stack"><h1>${esc(person.name)}</h1><p class="muted" style="font-size:16px">${esc(sub)}</p></div>
         <div class="chips"><button type="button" data-action="edit">${esc(t.edit)}</button><button type="button" class="danger" data-action="remove">${esc(t.remove)}</button></div></div>
-      ${this._error ? `<p class="error">${esc(t.failed)} ${esc(this._error)}</p>` : ""}
+      ${this._error && !this._view.link ? `<p class="error">${esc(t.failed)} ${esc(this._error)}</p>` : ""}
       ${confirm}
       <div class="grid">
         <section class="card"><h2 class="cap">${esc(person.deceased ? t.livedAt : t.livesAt)}</h2>${address}</section>
@@ -573,13 +613,22 @@ class AddressBookPanel extends HTMLElement {
     const { person, couples, children, parents } = this._detail;
 
     // What is stored now, each with a way to take it away again.
+    const problem = this._error ? `<p class="error" role="alert">${esc(this._error)}</p>` : "";
+    const coupleLine = (c) => {
+      const from = c.since ? this._partialText(c.since) : "";
+      const text = this._linkSentence(`${c.ended ? "ex_" : ""}${c.type === "spouse" ? "spouse_of" : "partner_of"}`, c);
+      const dates = c.ended ? t.fromTo(from, c.until ? this._partialText(c.until) : "") : from ? `${t.since} ${from}` : "";
+      return { id: c.relationship_id, text, dates, couple: c };
+    };
     const stored = [
-      ...couples.map((c) => ({ id: c.relationship_id, text: `${this._linkSentence(c.type === "spouse" ? "spouse_of" : "partner_of", c)}${c.ended ? ` (${t.ex.toLowerCase()})` : ""}` })),
+      ...couples.map(coupleLine),
       ...children.map((c) => ({ id: c.relationship_id, text: this._linkSentence("parent_of", c) })),
       ...parents.map((c) => ({ id: c.relationship_id, text: this._linkSentence("child_of", c) })),
-    ].map((item) => (link.removing === item.id
-      ? `<div class="line"><span>${esc(t.unlinkAsk(item.text))}</span><span class="chips"><button type="button" id="l-unlink-no" data-action="unlink-no">${esc(t.cancel)}</button><button type="button" class="danger" data-unlink-yes="${esc(item.id)}">${esc(t.removeYes)}</button></span></div>`
-      : `<div class="line"><span>${esc(item.text)}</span><button type="button" data-unlink="${esc(item.id)}">${esc(t.remove)}</button></div>`)).join("");
+    ].map((item) => {
+      if (link.editing && link.editing.id === item.id) return this._renderCouple(item.couple, problem);
+      if (link.removing === item.id) return `<div class="line"><span>${esc(t.unlinkAsk(item.text))}</span><span class="chips"><button type="button" id="l-unlink-no" data-action="unlink-no">${esc(t.cancel)}</button><button type="button" class="danger" data-unlink-yes="${esc(item.id)}">${esc(t.removeYes)}</button></span></div>`;
+      return `<div class="line"><span>${esc(item.text)}${item.dates ? `<br><span class="muted">${esc(item.dates)}</span>` : ""}</span><span class="chips">${item.couple ? `<button type="button" data-couple-edit="${esc(item.id)}">${esc(t.edit)}</button>` : ""}<button type="button" data-unlink="${esc(item.id)}">${esc(t.remove)}</button></span></div>`;
+    }).join("");
 
     // Someone who is linked directly already cannot be linked again.
     const taken = new Set([person.id, ...children.map((c) => c.id), ...parents.map((c) => c.id), ...couples.filter((c) => !c.ended).map((c) => c.id)]);
@@ -603,6 +652,7 @@ class AddressBookPanel extends HTMLElement {
         ${!other && words.length && !candidates ? `<p class="muted">${esc(t.noMatch)}</p>` : ""}
         ${other ? `<p class="big">${esc(this._linkSentence(link.relation, other))}.</p><p class="muted">${esc(t.familyHint)}</p>` : `<p class="muted">${esc(t.typeName)}</p>`}
       </div>
+      ${link.editing ? "" : problem}
       <div class="end"><button type="button" data-action="link-close">${esc(t.done)}</button><button type="button" id="l-save" class="primary" data-action="link-save"${other ? "" : " disabled"}>${esc(t.link)}</button></div>
     </div>`;
   }
@@ -653,8 +703,7 @@ class AddressBookPanel extends HTMLElement {
   _renderForm() {
     const t = this._t;
     const f = this._form;
-    const monthNames = this._months();
-    const monthOptions = (chosen) => monthNames.map((name, i) => `<option value="${i + 1}"${String(i + 1) === chosen ? " selected" : ""}>${esc(name)}</option>`).join("");
+    const monthOptions = (chosen) => this._monthOptions(chosen);
     // The fields of a choice sit next to its label, not inside it: a label
     // around text fields would hand every click to the radio button.
     const choice = (mode, label, inner = "") =>
@@ -726,6 +775,29 @@ class AddressBookPanel extends HTMLElement {
     </form>`;
   }
 
+  _renderCouple(couple, problem) {
+    // Married or partners, since when, and whether it has ended.
+    const t = this._t;
+    const e = this._view.link.editing;
+    const { person } = this._detail;
+    const date = (prefix) => `<div class="fields"><span class="small"><label class="field">${esc(t.day)}<input id="e-${prefix}_day" type="text" inputmode="numeric" maxlength="2" value="${esc(e[`${prefix}_day`])}" data-edit="${prefix}_day"></label></span>
+        <label class="field">${esc(t.month)}<select id="e-${prefix}_month" data-edit="${prefix}_month"><option value="">–</option>${this._monthOptions(e[`${prefix}_month`])}</select></label>
+        <span class="small"><label class="field">${esc(t.year)}<input id="e-${prefix}_year" type="text" inputmode="numeric" maxlength="4" placeholder="${esc(t.unknown)}" value="${esc(e[`${prefix}_year`])}" data-edit="${prefix}_year"></label></span></div>`;
+    const married = e.kind === "spouse";
+    return `<div class="edit">
+      <div class="big">${esc(person.name)} &amp; ${esc(couple.name)}</div>
+      <div class="fields"><label class="field">${esc(t.theseAre)}<select id="e-kind" data-edit="kind"><option value="spouse"${married ? " selected" : ""}>${esc(t.kindSpouse)}</option><option value="partner"${married ? "" : " selected"}>${esc(t.kindPartner)}</option></select></label></div>
+      <div class="cap">${esc(married ? t.weddingOn : t.togetherSince)}</div>
+      ${date("s")}
+      <p class="muted">${esc(married ? t.weddingHint : t.sinceHint)}</p>
+      <label class="check"><input id="e-ended" type="checkbox" data-edit="ended"${e.ended ? " checked" : ""}>${esc(t.endedCheck)}</label>
+      ${e.ended ? `<div class="cap">${esc(t.endedOn)}</div>${date("e")}` : ""}
+      <p class="muted">${esc(t.endedHint)}</p>
+      ${problem}
+      <div class="end"><button type="button" data-action="couple-cancel">${esc(t.cancel)}</button><button type="button" id="e-save" class="primary" data-action="couple-save">${esc(t.save)}</button></div>
+    </div>`;
+  }
+
   /* ---------- events ---------- */
 
   _onInput(event) {
@@ -733,6 +805,13 @@ class AddressBookPanel extends HTMLElement {
     if (target.dataset.bind === "query") {
       this._query = target.value;
       this._render();
+      return;
+    }
+    if (target.dataset.edit && this._view.link && this._view.link.editing) {
+      const key = target.dataset.edit;
+      this._view.link.editing[key] = target.type === "checkbox" ? target.checked : target.value;
+      // Only what changes the questions redraws; typing a day or a year does not.
+      if (key === "kind" || key === "ended") this._render();
       return;
     }
     if (target.dataset.link && this._view.link) {
@@ -780,6 +859,18 @@ class AddressBookPanel extends HTMLElement {
       return this._focus("l-unlink-no");
     }
     if (data.unlinkYes) return this._unlink(data.unlinkYes);
+    if (data.coupleEdit) {
+      const couple = this._detail.couples.find((c) => c.relationship_id === data.coupleEdit);
+      const from = this._partial(couple.since);
+      const until = this._partial(couple.until);
+      Object.assign(this._view.link, {
+        removing: "", done: "",
+        editing: { id: couple.relationship_id, kind: couple.type, s_day: from.day, s_month: from.month, s_year: from.year, ended: !!couple.ended, e_day: until.day, e_month: until.month, e_year: until.year },
+      });
+      this._error = "";
+      this._render();
+      return this._focus("e-kind");
+    }
     switch (data.action) {
       case "list": this._view = { name: "list" }; this._error = ""; return this._loadOverview();
       case "add": this._startForm(null); return this._render();
@@ -793,12 +884,15 @@ class AddressBookPanel extends HTMLElement {
         try { await navigator.clipboard.writeText(data.text); target.textContent = this._t.copied; } catch (err) { /* no clipboard */ }
         return undefined;
       case "link":
-        this._view.link = { relation: "child_of", query: "", other_id: "", removing: "", done: "" };
+        this._view.link = { relation: "child_of", query: "", other_id: "", removing: "", done: "", editing: null };
+        this._error = "";
         this._render();
         return this._focus("l-relation");
       case "link-close": this._view.link = null; this._error = ""; return this._render();
       case "link-clear": this._view.link.other_id = ""; this._render(); return this._focus("l-query");
       case "link-save": return this._linkSave();
+      case "couple-cancel": this._view.link.editing = null; this._error = ""; return this._render();
+      case "couple-save": return this._coupleSave();
       case "unlink-no": this._view.link.removing = ""; return this._render();
       case "remove": this._view.confirm = true; return this._render();
       case "remove-no": this._view.confirm = false; return this._render();
@@ -810,6 +904,7 @@ class AddressBookPanel extends HTMLElement {
 
   _problem(err) {
     const message = err.message || String(err);
+    if (this._t.badDate && /^(day|month|year) out of range|^not a valid date/.test(message)) return this._t.badDate;
     return (this._t.problems && this._t.problems[message]) || message;
   }
 
@@ -829,12 +924,40 @@ class AddressBookPanel extends HTMLElement {
       this._detail = await this._ws({ type: "address_book/person", person_id: personId });
       this._error = "";
       // Stay open with the same choice: the next child is often next.
-      this._view.link = { relation: link.relation, query: "", other_id: "", removing: "", done: sentence };
+      this._view.link = { relation: link.relation, query: "", other_id: "", removing: "", done: sentence, editing: null };
     } catch (err) {
-      this._error = this._problem(err);
+      this._error = `${this._t.failed} ${this._problem(err)}`;
     }
     this._render();
     this._focus("l-query");
+  }
+
+  async _coupleSave() {
+    const t = this._t;
+    const link = this._view.link;
+    const e = link.editing;
+    const personId = this._view.id;
+    if (!!e.s_day.trim() !== !!e.s_month || (e.ended && !!e.e_day.trim() !== !!e.e_month)) {
+      this._error = t.needDay;
+      return this._render();
+    }
+    try {
+      await this._ws({
+        type: "address_book/edit_couple", relationship_id: e.id, kind: e.kind,
+        start_date: this._compose(e.s_day, e.s_month, e.s_year) || "",
+        ended: !!e.ended,
+        end_date: (e.ended && this._compose(e.e_day, e.e_month, e.e_year)) || "",
+      });
+      this._detail = await this._ws({ type: "address_book/person", person_id: personId });
+      this._overview = await this._ws({ type: "address_book/overview" });
+      const couple = this._detail.couples.find((c) => c.relationship_id === e.id);
+      link.editing = null;
+      link.done = couple ? this._linkSentence(`${couple.ended ? "ex_" : ""}${couple.type === "spouse" ? "spouse_of" : "partner_of"}`, couple) : "";
+      this._error = "";
+    } catch (err) {
+      this._error = `${this._t.failed} ${this._problem(err)}`;
+    }
+    return this._render();
   }
 
   async _unlink(relationshipId) {
@@ -844,7 +967,7 @@ class AddressBookPanel extends HTMLElement {
       this._detail = await this._ws({ type: "address_book/person", person_id: personId });
       this._error = "";
     } catch (err) {
-      this._error = this._problem(err);
+      this._error = `${this._t.failed} ${this._problem(err)}`;
     }
     if (this._view.link) this._view.link.removing = "";
     this._render();

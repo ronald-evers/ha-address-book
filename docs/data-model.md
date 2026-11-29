@@ -88,7 +88,8 @@ A link between two people.
 
 Rules enforced on every change: both people exist; nobody is related to
 themselves; the same relationship cannot be stored twice; nobody can be their
-own ancestor.
+own ancestor; a relationship cannot end before it started (dates of which too
+little is known to compare are accepted).
 
 ### Event
 

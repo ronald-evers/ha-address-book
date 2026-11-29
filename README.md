@@ -53,6 +53,11 @@ The integration adds **Address Book** to the sidebar, for everyone who logs in.
   will be stored ("Anna is the mother of Sam") before you confirm, and stays
   open for the next one. The same box lists what is stored now, each with a
   button to remove that link; the people themselves stay.
+- **Change a couple** in that same box: married or partners, the wedding date
+  (or "together since"), and "no longer together" with an end date. Every date
+  may be partly or wholly unknown. A wedding date puts the anniversary on the
+  calendar; after a divorce the anniversary and the in-laws go, and the two
+  are shown as each other's former husband or wife.
 
 Removing a person also removes their family links, and an address where nobody
 lives any more.
